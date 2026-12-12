@@ -1,0 +1,573 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedEmail() && request.auth.token.email == 'konfercab.ipnumjl@gmail.com';
+    }
+
+    function hasActiveUserDoc() {
+      return isVerifiedEmail() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function userRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (hasActiveUserDoc() && userRole() == 'super_admin');
+    }
+
+    function isPanitia() {
+      return hasActiveUserDoc() && userRole() == 'panitia';
+    }
+
+    function isStaff() {
+      return isAdmin() || isPanitia();
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
+    // --- Entity Validation Helpers ---
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'username', 'role', 'tingkatKepengurusan', 'wilayah', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'username', 'role', 'tingkatKepengurusan', 'wilayah', 'organizationId', 'organizationName', 'phone', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
+        && data.username is string && data.username.size() >= 2 && data.username.size() <= 64
+        && data.role in ['super_admin', 'panitia', 'pac', 'pk', 'pr', 'delegasi']
+        && data.tingkatKepengurusan in ['PC', 'PAC', 'PK', 'PR', 'Panitia', 'Delegasi']
+        && data.wilayah is string && data.wilayah.size() <= 120
+        && isOptString(data, 'organizationId', 128)
+        && isOptString(data, 'organizationName', 160)
+        && isOptString(data, 'phone', 32)
+        && data.status in ['active', 'pending', 'suspended']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrganization(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'name', 'type', 'kabupaten', 'ketuaName', 'sekretarisName', 'phone', 'email', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'name', 'type', 'kabupaten', 'kecamatan', 'ketuaName', 'sekretarisName', 'phone', 'email', 'status', 'isDemo', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.name is string && data.name.size() >= 3 && data.name.size() <= 160
+        && data.type in ['PAC', 'PK', 'PR']
+        && data.kabupaten is string && data.kabupaten.size() >= 3 && data.kabupaten.size() <= 100
+        && isOptString(data, 'kecamatan', 100)
+        && data.ketuaName is string && data.ketuaName.size() >= 2 && data.ketuaName.size() <= 120
+        && data.sekretarisName is string && data.sekretarisName.size() >= 2 && data.sekretarisName.size() <= 120
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 32
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.status in ['pending', 'verified', 'active']
+        && isOptBool(data, 'isDemo')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDelegate(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'organizationId', 'organizationName', 'fullName', 'birthPlace', 'birthDate', 'gender', 'address', 'whatsapp', 'email', 'jabatan', 'asalPac', 'delegateStatus', 'verificationStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'organizationId', 'organizationName', 'registrationId', 'fullName', 'nik', 'birthPlace', 'birthDate', 'gender', 'address', 'whatsapp', 'email', 'jabatan', 'asalPac', 'delegateStatus', 'photoUrl', 'registrationNumber', 'qrToken', 'verificationStatus', 'verificationNote', 'isDemo', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && isValidId(data.organizationId)
+        && data.organizationName is string && data.organizationName.size() >= 2 && data.organizationName.size() <= 160
+        && isOptString(data, 'registrationId', 128)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 140
+        && isOptString(data, 'nik', 24)
+        && data.birthPlace is string && data.birthPlace.size() >= 2 && data.birthPlace.size() <= 100
+        && data.birthDate is string && data.birthDate.size() >= 4 && data.birthDate.size() <= 20
+        && data.gender in ['L', 'P']
+        && data.address is string && data.address.size() >= 4 && data.address.size() <= 300
+        && data.whatsapp is string && data.whatsapp.size() >= 6 && data.whatsapp.size() <= 32
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.jabatan is string && data.jabatan.size() >= 2 && data.jabatan.size() <= 120
+        && data.asalPac is string && data.asalPac.size() >= 2 && data.asalPac.size() <= 160
+        && data.delegateStatus in ['Peserta Penuh', 'Peserta Peninjau', 'Utusan']
+        && isOptString(data, 'photoUrl', 1000)
+        && isOptString(data, 'registrationNumber', 64)
+        && isOptString(data, 'qrToken', 128)
+        && data.verificationStatus in ['draft', 'submitted', 'in_review', 'verified', 'rejected']
+        && isOptString(data, 'verificationNote', 400)
+        && isOptBool(data, 'isDemo')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRegistration(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'organizationId', 'organizationName', 'kabupaten', 'ketuaPac', 'sekretarisPac', 'contactPhone', 'contactEmail', 'delegateCount', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'organizationId', 'organizationName', 'kabupaten', 'ketuaPac', 'sekretarisPac', 'contactPhone', 'contactEmail', 'delegateCount', 'mandatDocUrl', 'mandatFileName', 'rekomendasiDocUrl', 'rekomendasiFileName', 'otherDocUrl', 'otherFileName', 'status', 'notes', 'isDemo', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && isValidId(data.organizationId)
+        && data.organizationName is string && data.organizationName.size() >= 2 && data.organizationName.size() <= 160
+        && data.kabupaten is string && data.kabupaten.size() >= 3 && data.kabupaten.size() <= 100
+        && data.ketuaPac is string && data.ketuaPac.size() >= 2 && data.ketuaPac.size() <= 120
+        && data.sekretarisPac is string && data.sekretarisPac.size() >= 2 && data.sekretarisPac.size() <= 120
+        && data.contactPhone is string && data.contactPhone.size() >= 6 && data.contactPhone.size() <= 32
+        && data.contactEmail is string && data.contactEmail.size() >= 3 && data.contactEmail.size() <= 200
+        && data.delegateCount is number && data.delegateCount >= 0 && data.delegateCount <= 500
+        && isOptString(data, 'mandatDocUrl', 1000)
+        && isOptString(data, 'mandatFileName', 200)
+        && isOptString(data, 'rekomendasiDocUrl', 1000)
+        && isOptString(data, 'rekomendasiFileName', 200)
+        && isOptString(data, 'otherDocUrl', 1000)
+        && isOptString(data, 'otherFileName', 200)
+        && data.status in ['pending', 'in_review', 'approved', 'rejected']
+        && isOptString(data, 'notes', 500)
+        && isOptBool(data, 'isDemo')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVerification(data) {
+      return data.keys().hasAll(['id', 'targetType', 'targetId', 'targetName', 'verifierUid', 'verifierName', 'decision', 'checklistMandat', 'checklistRekomendasi', 'checklistBiodata', 'createdAt'])
+        && data.keys().hasOnly(['id', 'targetType', 'targetId', 'targetName', 'organizationName', 'verifierUid', 'verifierName', 'decision', 'notes', 'checklistMandat', 'checklistRekomendasi', 'checklistBiodata', 'createdAt'])
+        && isValidId(data.id)
+        && data.targetType in ['delegate', 'registration']
+        && isValidId(data.targetId)
+        && data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 160
+        && isOptString(data, 'organizationName', 160)
+        && isValidId(data.verifierUid)
+        && data.verifierName is string && data.verifierName.size() >= 1 && data.verifierName.size() <= 120
+        && data.decision in ['in_review', 'verified', 'rejected']
+        && isOptString(data, 'notes', 500)
+        && data.checklistMandat is bool
+        && data.checklistRekomendasi is bool
+        && data.checklistBiodata is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAttendance(data) {
+      return data.keys().hasAll(['id', 'delegateId', 'ownerUid', 'delegateName', 'registrationNumber', 'organizationName', 'sessionId', 'sessionTitle', 'scannedByUid', 'scannedByName', 'method', 'status', 'scannedAt'])
+        && data.keys().hasOnly(['id', 'delegateId', 'ownerUid', 'delegateEmail', 'delegateName', 'registrationNumber', 'organizationName', 'sessionId', 'sessionTitle', 'scannedByUid', 'scannedByName', 'method', 'status', 'scannedAt'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 200 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidId(data.delegateId)
+        && isValidId(data.ownerUid)
+        && isOptString(data, 'delegateEmail', 200)
+        && data.delegateName is string && data.delegateName.size() >= 2 && data.delegateName.size() <= 140
+        && data.registrationNumber is string && data.registrationNumber.size() >= 2 && data.registrationNumber.size() <= 64
+        && data.organizationName is string && data.organizationName.size() >= 2 && data.organizationName.size() <= 160
+        && isValidId(data.sessionId)
+        && data.sessionTitle is string && data.sessionTitle.size() >= 2 && data.sessionTitle.size() <= 180
+        && isValidId(data.scannedByUid)
+        && data.scannedByName is string && data.scannedByName.size() >= 2 && data.scannedByName.size() <= 120
+        && data.method in ['qr_scan', 'manual']
+        && data.status == 'hadir'
+        && data.scannedAt is timestamp;
+    }
+
+    function isValidAgenda(data) {
+      return data.keys().hasAll(['id', 'title', 'dateLabel', 'startTime', 'endTime', 'location', 'category', 'order', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'description', 'dateLabel', 'startTime', 'endTime', 'location', 'speakerOrLead', 'category', 'order', 'isDemo', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 180
+        && isOptString(data, 'description', 600)
+        && data.dateLabel is string && data.dateLabel.size() >= 2 && data.dateLabel.size() <= 80
+        && data.startTime is string && data.startTime.size() >= 2 && data.startTime.size() <= 20
+        && data.endTime is string && data.endTime.size() >= 2 && data.endTime.size() <= 20
+        && data.location is string && data.location.size() >= 2 && data.location.size() <= 160
+        && isOptString(data, 'speakerOrLead', 140)
+        && data.category in ['Pembukaan', 'Sidang Pleno', 'Sidang Komisi', 'Pemilihan', 'Lainnya']
+        && data.order is number && data.order >= 0 && data.order <= 1000
+        && isOptBool(data, 'isDemo')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['id', 'title', 'summary', 'content', 'category', 'authorName', 'isPinned', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'summary', 'content', 'category', 'authorName', 'isPinned', 'isDemo', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 200
+        && data.summary is string && data.summary.size() >= 3 && data.summary.size() <= 400
+        && data.content is string && data.content.size() >= 3 && data.content.size() <= 4000
+        && data.category in ['Pengumuman Resmi', 'Tata Tertib', 'Persyaratan', 'Informasi Penyelenggaraan']
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 120
+        && data.isPinned is bool
+        && isOptBool(data, 'isDemo')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDocument(data) {
+      return data.keys().hasAll(['id', 'title', 'category', 'fileUrl', 'accessLevel', 'uploadedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'description', 'category', 'fileUrl', 'fileSizeLabel', 'accessLevel', 'uploadedByUid', 'isDemo', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 180
+        && isOptString(data, 'description', 400)
+        && data.category in ['Materi Sidang', 'Tata Tertib', 'Administrasi', 'Panduan']
+        && data.fileUrl is string && data.fileUrl.size() >= 4 && data.fileUrl.size() <= 1000
+        && isOptString(data, 'fileSizeLabel', 40)
+        && data.accessLevel in ['public', 'participants']
+        && isValidId(data.uploadedByUid)
+        && isOptBool(data, 'isDemo')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'actorUid', 'actorName', 'actorRole', 'action', 'targetCollection', 'details', 'createdAt'])
+        && data.keys().hasOnly(['id', 'actorUid', 'actorEmail', 'actorName', 'actorRole', 'action', 'targetCollection', 'targetId', 'details', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.actorUid)
+        && isOptString(data, 'actorEmail', 200)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 40
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 120
+        && data.targetCollection is string && data.targetCollection.size() >= 2 && data.targetCollection.size() <= 64
+        && isOptString(data, 'targetId', 128)
+        && data.details is string && data.details.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSystemSetting(data) {
+      return data.keys().hasAll(['registrationStatus', 'eventDateLabel', 'eventLocation', 'themeTitle', 'contactWhatsapp', 'contactEmail', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['registrationStatus', 'registrationDeadline', 'eventDateLabel', 'eventLocation', 'themeTitle', 'contactWhatsapp', 'contactEmail', 'centralDriveScriptUrl', 'updatedByUid', 'updatedAt'])
+        && data.registrationStatus in ['open', 'closed', 'verifying']
+        && isOptString(data, 'registrationDeadline', 80)
+        && data.eventDateLabel is string && data.eventDateLabel.size() <= 120
+        && data.eventLocation is string && data.eventLocation.size() <= 200
+        && data.themeTitle is string && data.themeTitle.size() <= 240
+        && data.contactWhatsapp is string && data.contactWhatsapp.size() <= 40
+        && data.contactEmail is string && data.contactEmail.size() <= 200
+        && isOptString(data, 'centralDriveScriptUrl', 500)
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCentralFile(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'organizationName', 'category', 'fileName', 'mimeType', 'sizeBytes', 'url', 'driveSynced', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'uploaderEmail', 'organizationId', 'organizationName', 'delegateName', 'category', 'fileName', 'mimeType', 'sizeBytes', 'url', 'driveFileId', 'driveUrl', 'driveSynced', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && isOptString(data, 'uploaderEmail', 200)
+        && isOptString(data, 'organizationId', 128)
+        && data.organizationName is string && data.organizationName.size() >= 1 && data.organizationName.size() <= 160
+        && isOptString(data, 'delegateName', 140)
+        && data.category in ['foto_peserta', 'surat_mandat', 'surat_pengesahan']
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200
+        && data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
+        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 10485760
+        && data.url is string && data.url.size() >= 4 && data.url.size() <= 1000
+        && isOptString(data, 'driveFileId', 200)
+        && isOptString(data, 'driveUrl', 1000)
+        && data.driveSynced is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Users (PII Protected)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isStaff());
+      allow list: if isStaff();
+      allow create: if isValidId(userId)
+        && isVerifiedEmail()
+        && isValidUser(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().uid == request.auth.uid
+            && (
+              (isBootstrappedAdmin() && incoming().role == 'super_admin' && incoming().status == 'active') ||
+              (incoming().role in ['pac', 'pk', 'pr', 'delegasi'] && incoming().status == 'active')
+            )
+          )
+        );
+      allow update: if isValidId(userId)
+        && isVerifiedEmail()
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'tingkatKepengurusan', 'wilayah', 'organizationId', 'organizationName', 'phone', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(userId)
+        && isStaff()
+        && userId != request.auth.uid
+        && existing().email != 'konfercab.ipnumjl@gmail.com'
+        && (isAdmin() || existing().role != 'super_admin');
+    }
+
+    // 2. Organizations (PII Protected)
+    match /organizations/{orgId} {
+      allow get: if isValidId(orgId) && (isStaff() || (isSignedIn() && existing().ownerUid == request.auth.uid));
+      allow list: if isStaff() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+      allow create: if isValidId(orgId)
+        && isVerifiedEmail()
+        && isValidOrganization(incoming())
+        && incoming().id == orgId
+        && (isAdmin() || (incoming().ownerUid == request.auth.uid && incoming().status == 'pending'))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(orgId)
+        && isVerifiedEmail()
+        && isValidOrganization(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isStaff() ||
+          (
+            existing().ownerUid == request.auth.uid
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'kabupaten', 'kecamatan', 'ketuaName', 'sekretarisName', 'phone', 'email', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(orgId) && isStaff();
+    }
+
+    // 3. Delegates (PII + Terminal Verification Lock)
+    match /delegates/{delegateId} {
+      allow get: if isValidId(delegateId) && (isStaff() || (isSignedIn() && (existing().ownerUid == request.auth.uid || (isVerifiedEmail() && existing().email == request.auth.token.email))));
+      allow list: if isStaff() || (isSignedIn() && existing().ownerUid == request.auth.uid) || (isVerifiedEmail() && existing().email == request.auth.token.email);
+      allow create: if isValidId(delegateId)
+        && isVerifiedEmail()
+        && isValidDelegate(incoming())
+        && incoming().id == delegateId
+        && (isAdmin() || (incoming().ownerUid == request.auth.uid && incoming().verificationStatus in ['draft', 'submitted']))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(delegateId)
+        && isVerifiedEmail()
+        && isValidDelegate(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isStaff() ||
+          (
+            existing().ownerUid == request.auth.uid
+            && existing().verificationStatus in ['draft', 'submitted', 'rejected']
+            && incoming().verificationStatus in ['draft', 'submitted']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['organizationId', 'organizationName', 'registrationId', 'fullName', 'nik', 'birthPlace', 'birthDate', 'gender', 'address', 'whatsapp', 'email', 'jabatan', 'asalPac', 'delegateStatus', 'photoUrl', 'verificationStatus', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(delegateId) && (isAdmin() || (isVerifiedEmail() && existing().ownerUid == request.auth.uid && existing().verificationStatus in ['draft', 'rejected']));
+    }
+
+    // 4. Registrations (PII + Document Submission)
+    match /registrations/{registrationId} {
+      allow get: if isValidId(registrationId) && (isStaff() || (isSignedIn() && existing().ownerUid == request.auth.uid));
+      allow list: if isStaff() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+      allow create: if isValidId(registrationId)
+        && isVerifiedEmail()
+        && isValidRegistration(incoming())
+        && incoming().id == registrationId
+        && (isAdmin() || (incoming().ownerUid == request.auth.uid && incoming().status == 'pending'))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(registrationId)
+        && isVerifiedEmail()
+        && isValidRegistration(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isStaff() ||
+          (
+            existing().ownerUid == request.auth.uid
+            && existing().status in ['pending', 'rejected']
+            && incoming().status == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['organizationName', 'kabupaten', 'ketuaPac', 'sekretarisPac', 'contactPhone', 'contactEmail', 'delegateCount', 'mandatDocUrl', 'mandatFileName', 'rekomendasiDocUrl', 'rekomendasiFileName', 'otherDocUrl', 'otherFileName', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(registrationId) && isAdmin();
+    }
+
+    // 5. Verification Records
+    match /verification/{verificationId} {
+      allow get: if isValidId(verificationId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(verificationId)
+        && isStaff()
+        && isValidVerification(incoming())
+        && incoming().id == verificationId
+        && incoming().verifierUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(verificationId) && isAdmin();
+    }
+
+    // 6. Attendance (Immutable, Duplicate-Proof via Deterministic ID + Exists Gate)
+    match /attendance/{attendanceId} {
+      allow get: if isValidId(attendanceId) && (isStaff() || (isSignedIn() && (existing().ownerUid == request.auth.uid || (isVerifiedEmail() && existing().delegateEmail == request.auth.token.email))));
+      allow list: if isStaff() || (isSignedIn() && existing().ownerUid == request.auth.uid) || (isVerifiedEmail() && existing().delegateEmail == request.auth.token.email);
+      allow create: if isValidId(attendanceId)
+        && isStaff()
+        && isValidAttendance(incoming())
+        && incoming().id == attendanceId
+        && incoming().scannedByUid == request.auth.uid
+        && incoming().scannedAt == request.time
+        && exists(/databases/$(database)/documents/delegates/$(incoming().delegateId));
+      allow update: if false;
+      allow delete: if isValidId(attendanceId) && isStaff();
+    }
+
+    // 7. Agendas (Public Schedule, Staff Write)
+    match /agendas/{agendaId} {
+      allow get: if isValidId(agendaId);
+      allow list: if true;
+      allow create: if isValidId(agendaId)
+        && isStaff()
+        && isValidAgenda(incoming())
+        && incoming().id == agendaId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(agendaId)
+        && isStaff()
+        && isValidAgenda(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(agendaId) && isStaff();
+    }
+
+    // 8. Announcements (Public Info, Staff Write)
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId);
+      allow list: if true;
+      allow create: if isValidId(announcementId)
+        && isStaff()
+        && isValidAnnouncement(incoming())
+        && incoming().id == announcementId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(announcementId)
+        && isStaff()
+        && isValidAnnouncement(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(announcementId) && isStaff();
+    }
+
+    // 9. Documents (Public or Participants Access Level)
+    match /documents/{documentId} {
+      allow get: if isValidId(documentId) && (existing().accessLevel == 'public' || isSignedIn());
+      allow list: if existing().accessLevel == 'public' || isSignedIn();
+      allow create: if isValidId(documentId)
+        && isStaff()
+        && isValidDocument(incoming())
+        && incoming().id == documentId
+        && incoming().uploadedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(documentId)
+        && isStaff()
+        && isValidDocument(incoming())
+        && incoming().id == existing().id
+        && incoming().uploadedByUid == existing().uploadedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(documentId) && isStaff();
+    }
+
+    // 10. Audit Logs (Immutable, Admin Read)
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isVerifiedEmail()
+        && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 11. System Settings (Public Read for Registration Status, Admin Write)
+    match /system_settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if true;
+      allow create: if isValidId(settingId)
+        && isAdmin()
+        && isValidSystemSetting(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId)
+        && isAdmin()
+        && isValidSystemSetting(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 12. Central Files (Drive Pusat metadata: Owner or Staff read/write)
+    match /central_files/{fileId} {
+      allow get: if isValidId(fileId) && (isStaff() || (isSignedIn() && existing().ownerUid == request.auth.uid));
+      allow list: if isStaff() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+      allow create: if isValidId(fileId)
+        && isVerifiedEmail()
+        && isValidCentralFile(incoming())
+        && incoming().id == fileId
+        && (isAdmin() || incoming().ownerUid == request.auth.uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(fileId)
+        && isVerifiedEmail()
+        && isValidCentralFile(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isStaff() || existing().ownerUid == request.auth.uid);
+      allow delete: if isValidId(fileId) && (isAdmin() || (isVerifiedEmail() && existing().ownerUid == request.auth.uid));
+    }
+  }
+}

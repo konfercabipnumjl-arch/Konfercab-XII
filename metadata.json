@@ -1,0 +1,6 @@
+{
+  "name": "SIK Konfercab XII IPNU Majalengka",
+  "description": "Sistem Informasi Konferensi Cabang XII Ikatan Pelajar Nahdlatul Ulama (PC IPNU) Kabupaten Majalengka.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

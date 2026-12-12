@@ -1,0 +1,319 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Akun pengguna SIK Konfercab XII IPNU Kabupaten Majalengka dengan peran RBAC.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "username": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "role": { "type": "string", "enum": ["super_admin", "panitia", "pac", "pk", "pr", "delegasi"] },
+        "tingkatKepengurusan": { "type": "string", "enum": ["PC", "PAC", "PK", "PR", "Panitia", "Delegasi"] },
+        "wilayah": { "type": "string", "maxLength": 120 },
+        "organizationId": { "type": "string", "maxLength": 128 },
+        "organizationName": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["active", "pending", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "username", "role", "tingkatKepengurusan", "wilayah", "status", "createdAt", "updatedAt"]
+    },
+    "Organization": {
+      "title": "Organization",
+      "description": "Data organisasi Pimpinan Anak Cabang (PAC), Pimpinan Komisariat (PK), atau Pimpinan Ranting (PR) IPNU Kabupaten Majalengka.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "type": { "type": "string", "enum": ["PAC", "PK", "PR"] },
+        "kabupaten": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "kecamatan": { "type": "string", "maxLength": 100 },
+        "ketuaName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "sekretarisName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["pending", "verified", "active"] },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "name", "type", "kabupaten", "ketuaName", "sekretarisName", "phone", "email", "status", "createdAt", "updatedAt"]
+    },
+    "Delegate": {
+      "title": "Delegate",
+      "description": "Data lengkap peserta/delegasi Konfercab XII IPNU Kabupaten Majalengka beserta identitas digital QR.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "registrationId": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "nik": { "type": "string", "maxLength": 24 },
+        "birthPlace": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "birthDate": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "gender": { "type": "string", "enum": ["L", "P"] },
+        "address": { "type": "string", "minLength": 4, "maxLength": 300 },
+        "whatsapp": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "jabatan": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "asalPac": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "delegateStatus": { "type": "string", "enum": ["Peserta Penuh", "Peserta Peninjau", "Utusan"] },
+        "photoUrl": { "type": "string", "maxLength": 1000 },
+        "registrationNumber": { "type": "string", "maxLength": 64 },
+        "qrToken": { "type": "string", "maxLength": 128 },
+        "verificationStatus": { "type": "string", "enum": ["draft", "submitted", "in_review", "verified", "rejected"] },
+        "verificationNote": { "type": "string", "maxLength": 400 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "organizationId", "organizationName", "fullName", "birthPlace", "birthDate", "gender", "address", "whatsapp", "email", "jabatan", "asalPac", "delegateStatus", "verificationStatus", "createdAt", "updatedAt"]
+    },
+    "Registration": {
+      "title": "Registration",
+      "description": "Berkas pendaftaran kolektif delegasi PAC/PK/PR termasuk dokumen surat mandat dan rekomendasi.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "kabupaten": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "ketuaPac": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "sekretarisPac": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "contactPhone": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "contactEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "delegateCount": { "type": "number" },
+        "mandatDocUrl": { "type": "string", "maxLength": 1000 },
+        "mandatFileName": { "type": "string", "maxLength": 200 },
+        "rekomendasiDocUrl": { "type": "string", "maxLength": 1000 },
+        "rekomendasiFileName": { "type": "string", "maxLength": 200 },
+        "otherDocUrl": { "type": "string", "maxLength": 1000 },
+        "otherFileName": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["pending", "in_review", "approved", "rejected"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "organizationId", "organizationName", "kabupaten", "ketuaPac", "sekretarisPac", "contactPhone", "contactEmail", "delegateCount", "status", "createdAt", "updatedAt"]
+    },
+    "Verification": {
+      "title": "Verification",
+      "description": "Catatan riwayat verifikasi berkas dan delegasi oleh panitia/admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "enum": ["delegate", "registration"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "organizationName": { "type": "string", "maxLength": 160 },
+        "verifierUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "verifierName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "decision": { "type": "string", "enum": ["in_review", "verified", "rejected"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "checklistMandat": { "type": "boolean" },
+        "checklistRekomendasi": { "type": "boolean" },
+        "checklistBiodata": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "targetType", "targetId", "targetName", "verifierUid", "verifierName", "decision", "checklistMandat", "checklistRekomendasi", "checklistBiodata", "createdAt"]
+    },
+    "Attendance": {
+      "title": "Attendance",
+      "description": "Rekam absensi digital berbasis QR Code per sesi sidang/agenda konferensi.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "delegateId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "delegateEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "delegateName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "registrationNumber": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "organizationName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionTitle": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "scannedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "scannedByName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "method": { "type": "string", "enum": ["qr_scan", "manual"] },
+        "status": { "type": "string", "enum": ["hadir"] },
+        "scannedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "delegateId", "ownerUid", "delegateName", "registrationNumber", "organizationName", "sessionId", "sessionTitle", "scannedByUid", "scannedByName", "method", "status", "scannedAt"]
+    },
+    "Agenda": {
+      "title": "Agenda",
+      "description": "Jadwal kegiatan dan sidang Konfercab XII PC IPNU Kabupaten Majalengka.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "description": { "type": "string", "maxLength": 600 },
+        "dateLabel": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "startTime": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "endTime": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "location": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "speakerOrLead": { "type": "string", "maxLength": 140 },
+        "category": { "type": "string", "enum": ["Pembukaan", "Sidang Pleno", "Sidang Komisi", "Pemilihan", "Lainnya"] },
+        "order": { "type": "number" },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "dateLabel", "startTime", "endTime", "location", "category", "order", "createdAt", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Pengumuman resmi, tata tertib, persyaratan peserta, dan informasi penyelenggaraan.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "summary": { "type": "string", "minLength": 3, "maxLength": 400 },
+        "content": { "type": "string", "minLength": 3, "maxLength": 4000 },
+        "category": { "type": "string", "enum": ["Pengumuman Resmi", "Tata Tertib", "Persyaratan", "Informasi Penyelenggaraan"] },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "isPinned": { "type": "boolean" },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "summary", "content", "category", "authorName", "isPinned", "createdAt", "updatedAt"]
+    },
+    "ConferenceDocument": {
+      "title": "ConferenceDocument",
+      "description": "Dokumen resmi konferensi (materi sidang, tata tertib, panduan administrasi).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "description": { "type": "string", "maxLength": 400 },
+        "category": { "type": "string", "enum": ["Materi Sidang", "Tata Tertib", "Administrasi", "Panduan"] },
+        "fileUrl": { "type": "string", "minLength": 4, "maxLength": 1000 },
+        "fileSizeLabel": { "type": "string", "maxLength": 40 },
+        "accessLevel": { "type": "string", "enum": ["public", "participants"] },
+        "uploadedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "category", "fileUrl", "accessLevel", "uploadedByUid", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Catatan log aktivitas pengguna dan administrator sistem.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "maxLength": 200 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorRole": { "type": "string", "maxLength": 40 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "targetCollection": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorName", "actorRole", "action", "targetCollection", "details", "createdAt"]
+    },
+    "SystemSetting": {
+      "title": "SystemSetting",
+      "description": "Konfigurasi sistem dan status pendaftaran Konfercab XII.",
+      "type": "object",
+      "properties": {
+        "registrationStatus": { "type": "string", "enum": ["open", "closed", "verifying"] },
+        "registrationDeadline": { "type": "string", "maxLength": 80 },
+        "eventDateLabel": { "type": "string", "maxLength": 120 },
+        "eventLocation": { "type": "string", "maxLength": 200 },
+        "themeTitle": { "type": "string", "maxLength": 240 },
+        "contactWhatsapp": { "type": "string", "maxLength": 40 },
+        "contactEmail": { "type": "string", "maxLength": 200 },
+        "centralDriveScriptUrl": { "type": "string", "maxLength": 500 },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["registrationStatus", "eventDateLabel", "eventLocation", "themeTitle", "contactWhatsapp", "contactEmail", "updatedByUid", "updatedAt"]
+    },
+    "CentralFile": {
+      "title": "CentralFile",
+      "description": "Metadata berkas foto peserta dan dokumen persyaratan yang tersimpan di Drive Pusat Panitia.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uploaderEmail": { "type": "string", "maxLength": 200 },
+        "organizationId": { "type": "string", "maxLength": 128 },
+        "organizationName": { "type": "string", "maxLength": 160 },
+        "delegateName": { "type": "string", "maxLength": 140 },
+        "category": { "type": "string", "enum": ["foto_peserta", "surat_mandat", "surat_pengesahan"] },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "mimeType": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "sizeBytes": { "type": "number" },
+        "url": { "type": "string", "minLength": 4, "maxLength": 1000 },
+        "driveFileId": { "type": "string", "maxLength": 200 },
+        "driveUrl": { "type": "string", "maxLength": 1000 },
+        "driveSynced": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "organizationName", "category", "fileName", "mimeType", "sizeBytes", "url", "driveSynced", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Profil akun pengguna dengan RBAC dan PII terlindungi."
+    },
+    "/organizations/{orgId}": {
+      "schema": { "$ref": "#/entities/Organization" },
+      "description": "Data organisasi PAC, PK, dan PR IPNU Kabupaten Majalengka."
+    },
+    "/delegates/{delegateId}": {
+      "schema": { "$ref": "#/entities/Delegate" },
+      "description": "Data delegasi peserta Konfercab XII dan identitas digital QR."
+    },
+    "/registrations/{registrationId}": {
+      "schema": { "$ref": "#/entities/Registration" },
+      "description": "Pendaftaran kolektif delegasi beserta dokumen mandat dan rekomendasi."
+    },
+    "/verification/{verificationId}": {
+      "schema": { "$ref": "#/entities/Verification" },
+      "description": "Riwayat verifikasi berkas dan delegasi oleh Panitia/Admin."
+    },
+    "/attendance/{attendanceId}": {
+      "schema": { "$ref": "#/entities/Attendance" },
+      "description": "Absensi digital berbasis QR Code per sesi sidang."
+    },
+    "/agendas/{agendaId}": {
+      "schema": { "$ref": "#/entities/Agenda" },
+      "description": "Jadwal kegiatan resmi Konfercab XII."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Pengumuman resmi, tata tertib, dan persyaratan peserta."
+    },
+    "/documents/{documentId}": {
+      "schema": { "$ref": "#/entities/ConferenceDocument" },
+      "description": "Dokumen resmi konferensi dengan kontrol tingkat akses."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Log aktivitas tidak dapat diubah (immutable) untuk audit sistem."
+    },
+    "/system_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SystemSetting" },
+      "description": "Pengaturan status pendaftaran dan informasi utama sistem."
+    },
+    "/central_files/{fileId}": {
+      "schema": { "$ref": "#/entities/CentralFile" },
+      "description": "Inventaris berkas peserta dan dokumen organisasi di Drive Pusat."
+    }
+  }
+}
