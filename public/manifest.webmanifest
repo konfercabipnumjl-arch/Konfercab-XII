@@ -1,0 +1,31 @@
+{
+  "id": "/",
+  "name": "SIK Konfercab XII IPNU Majalengka",
+  "short_name": "Konfercab XII",
+  "description": "Sistem Informasi Konferensi Cabang XII Ikatan Pelajar Nahdlatul Ulama (PC IPNU) Kabupaten Majalengka.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#087443",
+  "background_color": "#FFFFFF",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
