@@ -296,6 +296,26 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCentralBlob(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'fileName', 'mimeType', 'sizeBytes', 'totalChunks', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'fileName', 'mimeType', 'sizeBytes', 'totalChunks', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200
+        && data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
+        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 8388608
+        && data.totalChunks is number && data.totalChunks >= 1 && data.totalChunks <= 20
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCentralBlobChunk(data) {
+      return data.keys().hasAll(['index', 'dataBase64', 'createdAt'])
+        && data.keys().hasOnly(['index', 'dataBase64', 'createdAt'])
+        && data.index is number && data.index >= 0 && data.index < 20
+        && data.dataBase64 is string && data.dataBase64.size() >= 1 && data.dataBase64.size() <= 800000
+        && data.createdAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. Users (PII Protected)
@@ -568,6 +588,37 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (isStaff() || existing().ownerUid == request.auth.uid);
       allow delete: if isValidId(fileId) && (isAdmin() || (isVerifiedEmail() && existing().ownerUid == request.auth.uid));
+    }
+
+    // 13. Central File Blobs (Non-PII cloud file storage for Vercel & Express)
+    match /central_file_blobs/{fileId} {
+      allow get: if isValidId(fileId);
+      allow list: if false;
+      allow create: if isValidId(fileId)
+        && isVerifiedEmail()
+        && isValidCentralBlob(incoming())
+        && incoming().id == fileId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(fileId) && (isAdmin() || (isVerifiedEmail() && existing().ownerUid == request.auth.uid));
+
+      match /chunks/{chunkId} {
+        allow get: if isValidId(fileId)
+          && isValidId(chunkId)
+          && exists(/databases/$(database)/documents/central_file_blobs/$(fileId));
+        allow list: if false;
+        allow create: if isValidId(fileId)
+          && isValidId(chunkId)
+          && isVerifiedEmail()
+          && isValidCentralBlobChunk(incoming())
+          && incoming().createdAt == request.time
+          && get(/databases/$(database)/documents/central_file_blobs/$(fileId)).data.ownerUid == request.auth.uid;
+        allow update: if false;
+        allow delete: if isValidId(fileId)
+          && isValidId(chunkId)
+          && (isAdmin() || (isVerifiedEmail() && get(/databases/$(database)/documents/central_file_blobs/$(fileId)).data.ownerUid == request.auth.uid));
+      }
     }
   }
 }

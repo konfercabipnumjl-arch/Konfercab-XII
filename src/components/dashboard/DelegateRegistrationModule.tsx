@@ -190,7 +190,7 @@ export const DelegateRegistrationModule: React.FC<DelegateRegistrationModuleProp
       showToast(
         err instanceof Error
           ? err.message
-          : 'Gagal mengunggah berkas ke Drive Pusat. Pastikan format JPG/PNG/PDF dan ukuran maks. 8 MB.',
+          : 'Gagal mengunggah berkas ke Drive Pusat. Pastikan format JPG/PNG/PDF dan ukuran PDF maks. 4 MB.',
         'error'
       );
     } finally {

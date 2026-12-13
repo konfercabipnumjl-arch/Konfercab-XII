@@ -25,6 +25,7 @@ import {
   getConnectedDriveEmail,
   uploadBlobToGoogleDrive,
 } from '../../lib/googleDrive';
+import { fetchCentralFileBlob } from '../../lib/centralDrive';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../Toast';
 import {
@@ -183,11 +184,10 @@ export const CentralDriveModule: React.FC<CentralDriveModuleProps> = ({
         const file = pendingFiles[i];
         setSyncProgress(`Mengunggah ${i + 1} / ${pendingFiles.length}: ${file.fileName}`);
 
-        const fileResp = await fetch(file.url);
-        if (!fileResp.ok) {
+        const blob = await fetchCentralFileBlob(file.id, file.url).catch(() => null);
+        if (!blob) {
           continue;
         }
-        const blob = await fileResp.blob();
         const catMeta = CATEGORY_META[file.category];
         const safeOrg = file.organizationName.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40);
         const driveFileName = `${safeOrg}_${file.fileName}`;

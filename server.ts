@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import dotenv from 'dotenv';
+import { fetchCentralFileBlobFromFirestore } from './api/_lib/centralDriveServer';
 
 dotenv.config();
 
@@ -319,6 +320,7 @@ async function startServer() {
       }
 
       const body = (req.body || {}) as {
+        fileId?: string;
         fileName?: string;
         mimeType?: string;
         dataBase64?: string;
@@ -364,7 +366,10 @@ async function startServer() {
           : 'PAC';
       const safeOriginal = sanitizeFileName(body.fileName || `berkas${ext}`, ext);
       const storedDisplayName = `${orgPrefix}_${categoryKey}_${safeOriginal}`;
-      const fileId = `cf_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+      const fileId =
+        typeof body.fileId === 'string' && /^[a-zA-Z0-9_-]{8,96}$/.test(body.fileId)
+          ? body.fileId
+          : `cf_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
 
       // 1. Always store a local central server copy so preview/download works reliably
       const binPath = path.resolve(CENTRAL_DRIVE_DIR, `${fileId}${ext}`);
@@ -461,7 +466,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/central-drive/files/:fileId', (req, res) => {
+  app.get('/api/central-drive/files/:fileId', async (req, res) => {
     try {
       const fileId = req.params.fileId;
       if (!isValidSafeId(fileId)) {
@@ -470,35 +475,46 @@ async function startServer() {
       }
 
       const metaPath = path.resolve(CENTRAL_DRIVE_DIR, `${fileId}.meta.json`);
-      if (!metaPath.startsWith(CENTRAL_DRIVE_DIR + path.sep) || !fs.existsSync(metaPath)) {
+      if (metaPath.startsWith(CENTRAL_DRIVE_DIR + path.sep) && fs.existsSync(metaPath)) {
+        const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8')) as {
+          ext: string;
+          mimeType: string;
+          fileName: string;
+        };
+        if (!ALLOWED_MIME_TYPES[meta.mimeType]) {
+          res.status(403).send('Tipe berkas tidak diizinkan.');
+          return;
+        }
+
+        const binPath = path.resolve(CENTRAL_DRIVE_DIR, `${fileId}${meta.ext}`);
+        if (binPath.startsWith(CENTRAL_DRIVE_DIR + path.sep) && fs.existsSync(binPath)) {
+          res.setHeader('Content-Type', meta.mimeType);
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          res.setHeader(
+            'Content-Disposition',
+            `inline; filename="${meta.fileName.replace(/"/g, '')}"`
+          );
+          res.sendFile(binPath);
+          return;
+        }
+      }
+
+      // Fallback to Cloud Firestore central_file_blobs (files uploaded from Vercel or after restart)
+      const cloudRecord = await fetchCentralFileBlobFromFirestore(firebaseCfg, fileId);
+      if (!cloudRecord) {
         res.status(404).send('Berkas tidak ditemukan di Drive Pusat.');
         return;
       }
 
-      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8')) as {
-        ext: string;
-        mimeType: string;
-        fileName: string;
-      };
-      if (!ALLOWED_MIME_TYPES[meta.mimeType]) {
-        res.status(403).send('Tipe berkas tidak diizinkan.');
-        return;
-      }
-
-      const binPath = path.resolve(CENTRAL_DRIVE_DIR, `${fileId}${meta.ext}`);
-      if (!binPath.startsWith(CENTRAL_DRIVE_DIR + path.sep) || !fs.existsSync(binPath)) {
-        res.status(404).send('Data berkas tidak ditemukan.');
-        return;
-      }
-
-      res.setHeader('Content-Type', meta.mimeType);
+      res.setHeader('Content-Type', cloudRecord.mimeType);
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       res.setHeader(
         'Content-Disposition',
-        `inline; filename="${meta.fileName.replace(/"/g, '')}"`
+        `inline; filename="${cloudRecord.fileName.replace(/"/g, '')}"`
       );
-      res.sendFile(binPath);
+      res.send(cloudRecord.buffer);
     } catch (err) {
       console.error('Error serving central file:', err);
       res.status(500).send('Gagal memuat berkas.');

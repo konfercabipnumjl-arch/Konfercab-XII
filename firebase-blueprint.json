@@ -264,6 +264,32 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerUid", "organizationName", "category", "fileName", "mimeType", "sizeBytes", "url", "driveSynced", "createdAt", "updatedAt"]
+    },
+    "CentralFileBlob": {
+      "title": "CentralFileBlob",
+      "description": "Header berkas Drive Pusat tanpa PII untuk penyimpanan cloud lintas server.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "mimeType": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "sizeBytes": { "type": "number" },
+        "totalChunks": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "fileName", "mimeType", "sizeBytes", "totalChunks", "createdAt"]
+    },
+    "CentralFileBlobChunk": {
+      "title": "CentralFileBlobChunk",
+      "description": "Potongan data base64 berkas Drive Pusat di dalam subkoleksi chunks.",
+      "type": "object",
+      "properties": {
+        "index": { "type": "number" },
+        "dataBase64": { "type": "string", "minLength": 1, "maxLength": 800000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["index", "dataBase64", "createdAt"]
     }
   },
   "firestore": {
@@ -314,6 +340,14 @@
     "/central_files/{fileId}": {
       "schema": { "$ref": "#/entities/CentralFile" },
       "description": "Inventaris berkas peserta dan dokumen organisasi di Drive Pusat."
+    },
+    "/central_file_blobs/{fileId}": {
+      "schema": { "$ref": "#/entities/CentralFileBlob" },
+      "description": "Penyimpanan header berkas Drive Pusat berbasis cloud."
+    },
+    "/central_file_blobs/{fileId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/CentralFileBlobChunk" },
+      "description": "Potongan biner berkas Drive Pusat."
     }
   }
 }
