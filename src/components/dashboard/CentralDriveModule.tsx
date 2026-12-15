@@ -5,6 +5,7 @@ import {
   ChevronUp,
   Copy,
   ExternalLink,
+  Eye,
   FileText,
   FolderOpen,
   HardDrive,
@@ -12,6 +13,7 @@ import {
   RefreshCw,
   Search,
   Settings2,
+  Trash2,
 } from 'lucide-react';
 import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import {
@@ -25,9 +27,14 @@ import {
   getConnectedDriveEmail,
   uploadBlobToGoogleDrive,
 } from '../../lib/googleDrive';
-import { fetchCentralFileBlob } from '../../lib/centralDrive';
+import {
+  deleteCentralFileRecord,
+  fetchCentralFileBlob,
+} from '../../lib/centralDrive';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../Toast';
+import { ConfirmDialog } from '../ConfirmDialog';
+import { DocumentPreviewModal, PreviewDocumentItem } from './DocumentPreviewModal';
 import {
   CentralFile,
   CentralFileCategory,
@@ -65,7 +72,14 @@ const CATEGORY_META: Record<
   },
 };
 
-const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
+const APPS_SCRIPT_TEMPLATE = `function doGet() {
+  return ContentService.createTextOutput(JSON.stringify({
+    ok: true,
+    service: 'SIK Konfercab XII Drive Bridge'
+  })).setMimeType(ContentService.MimeType.JSON);
+}
+
+function doPost(e) {
   try {
     var payload = JSON.parse(e.postData.contents);
     var rootName = payload.folderName || 'Drive Pusat SIK Konfercab XII IPNU Majalengka';
@@ -125,7 +139,7 @@ export const CentralDriveModule: React.FC<CentralDriveModuleProps> = ({
   settings,
   onReload,
 }) => {
-  const { profile } = useAuth();
+  const { profile, activeViewRole } = useAuth();
   const { showToast } = useToast();
 
   const [categoryFilter, setCategoryFilter] = useState<'all' | CentralFileCategory>('all');
@@ -138,7 +152,13 @@ export const CentralDriveModule: React.FC<CentralDriveModuleProps> = ({
   const [scriptUrlInput, setScriptUrlInput] = useState(settings.centralDriveScriptUrl || '');
   const [savingScriptUrl, setSavingScriptUrl] = useState(false);
 
+  const [previewItem, setPreviewItem] = useState<PreviewDocumentItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<CentralFile | null>(null);
+  const [deletingFile, setDeletingFile] = useState(false);
+
   const isSuperAdmin = profile?.role === 'super_admin';
+  const canAdminDelete = isSuperAdmin && activeViewRole === 'super_admin';
+  const hasRealtimeScript = Boolean(settings.centralDriveScriptUrl?.trim());
 
   const stats = useMemo(() => {
     return {
@@ -321,6 +341,34 @@ export const CentralDriveModule: React.FC<CentralDriveModuleProps> = ({
     }
   };
 
+  const handleConfirmDeleteFile = async () => {
+    if (!deleteTarget || !profile || !canAdminDelete) return;
+    setDeletingFile(true);
+    try {
+      await deleteCentralFileRecord(deleteTarget, { delegates, registrations });
+      await writeAuditLog({
+        actorUid: profile.uid,
+        actorEmail: profile.email,
+        actorName: profile.displayName,
+        actorRole: profile.role,
+        action: 'HAPUS_DOKUMEN_DRIVE_PUSAT',
+        targetCollection: 'central_files',
+        targetId: deleteTarget.id,
+        details: `Menghapus dokumen "${deleteTarget.fileName}" milik ${deleteTarget.organizationName} dari Drive Pusat website.`,
+      });
+      showToast(`Dokumen "${deleteTarget.fileName}" berhasil dihapus dari website.`, 'success');
+      if (previewItem?.fileId === deleteTarget.id) {
+        setPreviewItem(null);
+      }
+      setDeleteTarget(null);
+      await onReload();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `central_files/${deleteTarget.id}`);
+    } finally {
+      setDeletingFile(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* KPI Cards */}
@@ -360,6 +408,18 @@ export const CentralDriveModule: React.FC<CentralDriveModuleProps> = ({
               <h2 className="font-display font-bold text-lg text-[#064E35]">
                 Drive Pusat Berkas Peserta &amp; Dokumen PAC/PK/PR
               </h2>
+              <span
+                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-semibold ${
+                  hasRealtimeScript
+                    ? 'bg-[#087443]/10 text-[#064E35]'
+                    : 'bg-[#D9A928]/15 text-[#6B4F08]'
+                }`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                {hasRealtimeScript
+                  ? 'Upload Google Drive Real-Time: Aktif'
+                  : 'Mode Real-Time: Siap Dikonfigurasi'}
+              </span>
               {connectedEmail && (
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#087443]/10 text-[#064E35] text-[11px] font-semibold">
                   <CheckCircle2 className="w-3.5 h-3.5" />
@@ -369,9 +429,10 @@ export const CentralDriveModule: React.FC<CentralDriveModuleProps> = ({
             </div>
             <p className="text-xs text-[#17251F]/70 leading-relaxed max-w-3xl">
               Seluruh foto peserta, Surat Mandat Resmi, dan SP / Surat Pengesahan yang diunggah
-              oleh peserta langsung terkumpul di sini. Panitia/Admin dapat membuka berkas kapan
-              saja atau menyinkronkannya ke Google Drive pusat (
-              <strong>Drive Pusat SIK Konfercab XII IPNU Majalengka</strong>) dalam 1 klik.
+              peserta langsung tampil secara real time di sini untuk Panitia &amp; Admin.
+              {hasRealtimeScript
+                ? ' Setiap berkas baru otomatis diteruskan secara real time ke folder Google Drive pusat.'
+                : ' Aktifkan Mode Otomatis Real-Time di sebelah kanan agar unggahan peserta langsung masuk ke Google Drive, atau gunakan sinkronisasi manual 1 klik.'}
             </p>
           </div>
 
@@ -542,24 +603,47 @@ export const CentralDriveModule: React.FC<CentralDriveModuleProps> = ({
             {filteredFiles.map((file) => {
               const cat = CATEGORY_META[file.category] || CATEGORY_META.surat_mandat;
               const isImage = file.mimeType.startsWith('image/');
+              const openFilePreview = () =>
+                setPreviewItem({
+                  title: file.fileName,
+                  subtitle: `${file.organizationName}${file.delegateName ? ` · ${file.delegateName}` : ''} (${cat.label})`,
+                  fileId: file.id,
+                  url: file.url,
+                  driveUrl: file.driveUrl,
+                  driveFileId: file.driveFileId,
+                  mimeType: file.mimeType,
+                  fileName: file.fileName,
+                });
+
               return (
                 <div
                   key={file.id}
                   className="rounded-2xl border border-[#087443]/12 bg-[#F5F8F6]/60 p-4 flex flex-col justify-between gap-3"
                 >
                   <div className="flex items-start gap-3">
-                    <div className="w-14 h-16 rounded-xl bg-white border border-[#087443]/15 overflow-hidden flex items-center justify-center shrink-0">
+                    <button
+                      type="button"
+                      onClick={openFilePreview}
+                      title="Lihat pratinjau berkas di website"
+                      className="w-14 h-16 rounded-xl bg-white border border-[#087443]/15 overflow-hidden flex items-center justify-center shrink-0 hover:border-[#087443] transition-colors cursor-pointer"
+                    >
                       {isImage ? (
                         <img
                           src={file.url}
                           alt={file.fileName}
                           referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            const fallback = `/api/central-drive/files/${file.id}`;
+                            if (e.currentTarget.src !== window.location.origin + fallback) {
+                              e.currentTarget.src = fallback;
+                            }
+                          }}
                           className="w-full h-full object-cover"
                         />
                       ) : (
                         <FileText className="w-6 h-6 text-[#087443]" />
                       )}
-                    </div>
+                    </button>
 
                     <div className="min-w-0 flex-1 space-y-1">
                       <span
@@ -583,28 +667,50 @@ export const CentralDriveModule: React.FC<CentralDriveModuleProps> = ({
                       )}
                       <p className="text-[10px] font-mono text-[#17251F]/55 tabular-nums">
                         {formatBytes(file.sizeBytes)} ·{' '}
-                        {file.driveSynced ? 'Google Drive Pusat' : 'Server Drive Pusat'}
+                        {file.driveSynced ? 'Google Drive Pusat' : 'Cloud Website'}
                       </p>
                     </div>
                   </div>
 
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#087443]/10">
                     <span
-                      className={`text-[10px] font-semibold ${
+                      className={`text-[10px] font-semibold truncate ${
                         file.driveSynced ? 'text-[#087443]' : 'text-[#6B4F08]'
                       }`}
                     >
-                      {file.driveSynced ? 'Tersinkron ke Google Drive' : 'Siap Disinkronkan'}
+                      {file.driveSynced ? 'Tersinkron Google Drive' : 'Tersimpan di Website'}
                     </span>
-                    <a
-                      href={file.driveUrl || file.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-[#087443]/20 text-[11px] font-semibold text-[#064E35] hover:bg-[#087443] hover:text-white transition-colors"
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      Buka / Unduh
-                    </a>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={openFilePreview}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#087443] text-white text-[11px] font-semibold hover:bg-[#064E35] transition-colors cursor-pointer"
+                      >
+                        <Eye className="w-3 h-3" />
+                        Lihat
+                      </button>
+                      <a
+                        href={file.driveUrl || file.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Buka di tab baru / Google Drive"
+                        className="inline-flex items-center p-1.5 rounded-lg bg-white border border-[#087443]/20 text-[#064E35] hover:bg-[#EAF3EE] transition-colors"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                      {canAdminDelete && (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(file)}
+                          title="Hapus dokumen ini dari website"
+                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-white border border-red-200 text-[11px] font-semibold text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          Hapus
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -612,6 +718,18 @@ export const CentralDriveModule: React.FC<CentralDriveModuleProps> = ({
           </div>
         )}
       </div>
+
+      <DocumentPreviewModal item={previewItem} onClose={() => setPreviewItem(null)} />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Hapus Dokumen dari Website"
+        description={`Anda yakin ingin menghapus dokumen "${deleteTarget?.fileName || ''}" (${deleteTarget?.organizationName || ''})? Tautan berkas pada data pendaftaran/peserta terkait juga akan dibersihkan.`}
+        confirmLabel="Ya, Hapus Dokumen"
+        loading={deletingFile}
+        onConfirm={() => void handleConfirmDeleteFile()}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 };

@@ -1,6 +1,18 @@
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import {
+  deleteDoc,
+  doc,
+  getDoc,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
 import { auth, db } from './firebase';
-import { CentralFileCategory } from '../types';
+import {
+  CentralFile,
+  CentralFileCategory,
+  Delegate,
+  Registration,
+} from '../types';
 
 export interface CentralUploadResult {
   fileId: string;
@@ -17,6 +29,7 @@ export interface CentralUploadResult {
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const CHUNK_BASE64_LENGTH = 520_000; // Divisible by 4, ~390 KB binary per Firestore chunk
 const MAX_PDF_BYTES = 4.2 * 1024 * 1024; // Fits cleanly within Vercel serverless response limits
+const MAX_SERVER_BRIDGE_BASE64 = 4_000_000; // ~3 MB binary (~4.0 MB JSON body, safe for Vercel 4.5 MB limit)
 
 const CATEGORY_SUBFOLDERS: Record<CentralFileCategory, string> = {
   foto_peserta: 'Foto Peserta',
@@ -116,6 +129,20 @@ function isValidAppsScriptUrl(rawUrl: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function resolveFileIdFromUrl(url?: string): string | null {
+  if (!url) return null;
+  const match = url.match(/\/api\/central-drive\/files\/([a-zA-Z0-9_-]+)/);
+  return match ? match[1] : null;
+}
+
+export function extractDriveFileId(url?: string): string | null {
+  if (!url) return null;
+  const pathMatch = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+  if (pathMatch) return pathMatch[1];
+  const queryMatch = url.match(/drive\.google\.com\/[^\s]*[?&]id=([a-zA-Z0-9_-]+)/);
+  return queryMatch ? queryMatch[1] : null;
 }
 
 async function tryBrowserAppsScriptUpload(params: {
@@ -249,7 +276,9 @@ export async function uploadToCentralDrive(params: {
     )
   );
 
-  // 2. Best-effort automatic Google Drive sync (Apps Script or Server Service Account)
+  // 2. Real-time automatic Google Drive sync
+  // Priority A: Server-side bridge (/api/central-drive/upload) — avoids browser CORS issues with Apps Script 302 redirects
+  // Priority B: Direct browser Apps Script fallback if payload exceeds serverless limit or API route unavailable
   let finalUrl = `/api/central-drive/files/${fileId}`;
   let driveFileId = '';
   let driveUrl = '';
@@ -257,37 +286,7 @@ export async function uploadToCentralDrive(params: {
   let storageProvider = 'firestore_cloud';
 
   try {
-    const settingSnap = await getDoc(doc(db, 'system_settings', 'konfercab_config'));
-    const scriptUrl = settingSnap.exists()
-      ? String((settingSnap.data() as { centralDriveScriptUrl?: string }).centralDriveScriptUrl || '').trim()
-      : '';
-
-    const orgPrefix = (params.organizationName || 'PAC')
-      .trim()
-      .replace(/[^a-zA-Z0-9_-]/g, '_')
-      .slice(0, 40);
-    const storedDisplayName = `${orgPrefix}_${params.category}_${safeFileName}`;
-    const subfolderName = CATEGORY_SUBFOLDERS[params.category] || 'Dokumen Konfercab';
-
-    if (scriptUrl && isValidAppsScriptUrl(scriptUrl)) {
-      const scriptUploaded = await tryBrowserAppsScriptUpload({
-        scriptUrl,
-        fileName: storedDisplayName,
-        mimeType,
-        dataBase64,
-        subfolderName,
-      });
-      if (scriptUploaded) {
-        finalUrl = scriptUploaded.url;
-        driveFileId = scriptUploaded.id;
-        driveUrl = scriptUploaded.webViewLink;
-        driveSynced = true;
-        storageProvider = 'google_drive_script';
-      }
-    }
-
-    // If not synced via Apps Script yet and small enough for serverless API, try server bridge
-    if (!driveSynced && dataBase64.length <= 2_800_000) {
+    if (dataBase64.length <= MAX_SERVER_BRIDGE_BASE64) {
       const idToken = await currentUser.getIdToken();
       const apiRes = await fetch('/api/central-drive/upload', {
         method: 'POST',
@@ -317,11 +316,42 @@ export async function uploadToCentralDrive(params: {
         }
       }
     }
+
+    if (!driveSynced) {
+      const settingSnap = await getDoc(doc(db, 'system_settings', 'konfercab_config'));
+      const scriptUrl = settingSnap.exists()
+        ? String((settingSnap.data() as { centralDriveScriptUrl?: string }).centralDriveScriptUrl || '').trim()
+        : '';
+
+      if (scriptUrl && isValidAppsScriptUrl(scriptUrl)) {
+        const orgPrefix = (params.organizationName || 'PAC')
+          .trim()
+          .replace(/[^a-zA-Z0-9_-]/g, '_')
+          .slice(0, 40);
+        const storedDisplayName = `${orgPrefix}_${params.category}_${safeFileName}`;
+        const subfolderName = CATEGORY_SUBFOLDERS[params.category] || 'Dokumen Konfercab';
+
+        const scriptUploaded = await tryBrowserAppsScriptUpload({
+          scriptUrl,
+          fileName: storedDisplayName,
+          mimeType,
+          dataBase64,
+          subfolderName,
+        });
+        if (scriptUploaded) {
+          finalUrl = scriptUploaded.url;
+          driveFileId = scriptUploaded.id;
+          driveUrl = scriptUploaded.webViewLink;
+          driveSynced = true;
+          storageProvider = 'google_drive_script';
+        }
+      }
+    }
   } catch {
     // Non-blocking: cloud Firestore storage already succeeded
   }
 
-  // 3. Record metadata in Firestore central_files inventory
+  // 3. Record metadata in Firestore central_files inventory (visible in real time to Panitia & Admin)
   await setDoc(doc(db, 'central_files', fileId), {
     id: fileId,
     ownerUid: currentUser.uid,
@@ -354,41 +384,148 @@ export async function uploadToCentralDrive(params: {
   };
 }
 
-export async function fetchCentralFileBlob(fileId: string, fallbackUrl?: string): Promise<Blob> {
-  if (fallbackUrl) {
+export async function fetchCentralFileBlob(fileId?: string, fallbackUrl?: string): Promise<Blob> {
+  // 1. Same-origin API route (safe from CORS)
+  if (fallbackUrl && fallbackUrl.startsWith('/')) {
     try {
       const resp = await fetch(fallbackUrl);
       if (resp.ok) {
         return await resp.blob();
       }
     } catch {
-      // Fallback to direct Firestore chunk reconstruction below
+      // Continue to Firestore reconstruction
     }
   }
 
-  const metaSnap = await getDoc(doc(db, 'central_file_blobs', fileId));
-  if (!metaSnap.exists()) {
-    throw new Error('Berkas tidak ditemukan di penyimpanan Drive Pusat.');
+  // 2. Reconstruct directly from Cloud Firestore chunks (works on Vercel, Express, & CORS-free)
+  if (fileId) {
+    try {
+      const metaSnap = await getDoc(doc(db, 'central_file_blobs', fileId));
+      if (metaSnap.exists()) {
+        const meta = metaSnap.data() as { mimeType: string; totalChunks: number };
+        const chunkSnaps = await Promise.all(
+          Array.from({ length: meta.totalChunks }, (_, idx) =>
+            getDoc(doc(db, 'central_file_blobs', fileId, 'chunks', String(idx)))
+          )
+        );
+        const base64Str = chunkSnaps
+          .map((s) => (s.exists() ? String((s.data() as { dataBase64: string }).dataBase64) : ''))
+          .join('');
+        if (base64Str) {
+          const binary = atob(base64Str);
+          const bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i++) {
+            bytes[i] = binary.charCodeAt(i);
+          }
+          return new Blob([bytes], { type: meta.mimeType });
+        }
+      }
+    } catch {
+      // Continue to secondary fallback
+    }
+
+    // 3. Same-origin file endpoint fallback (for legacy local-disk files)
+    try {
+      const apiResp = await fetch(`/api/central-drive/files/${encodeURIComponent(fileId)}`);
+      if (apiResp.ok) {
+        return await apiResp.blob();
+      }
+    } catch {
+      // Continue
+    }
   }
 
-  const meta = metaSnap.data() as { mimeType: string; totalChunks: number };
-  const chunkSnaps = await Promise.all(
-    Array.from({ length: meta.totalChunks }, (_, idx) =>
-      getDoc(doc(db, 'central_file_blobs', fileId, 'chunks', String(idx)))
+  // 4. Google Drive image thumbnail proxy (same-origin, avoids Drive CORS)
+  const driveId = extractDriveFileId(fallbackUrl);
+  if (driveId) {
+    try {
+      const thumbResp = await fetch(`/api/central-drive/drive-thumb/${encodeURIComponent(driveId)}`);
+      if (thumbResp.ok) {
+        return await thumbResp.blob();
+      }
+    } catch {
+      // Continue
+    }
+  }
+
+  throw new Error('Berkas tidak tersedia untuk pratinjau langsung.');
+}
+
+export async function deleteCentralFileRecord(
+  file: CentralFile,
+  options?: { delegates?: Delegate[]; registrations?: Registration[] }
+): Promise<void> {
+  // 1. Delete binary chunks & blob header from Cloud Firestore (if present)
+  try {
+    const metaSnap = await getDoc(doc(db, 'central_file_blobs', file.id));
+    if (metaSnap.exists()) {
+      const totalChunks = Number(
+        (metaSnap.data() as { totalChunks?: number }).totalChunks || 0
+      );
+      if (totalChunks > 0 && totalChunks <= 20) {
+        await Promise.all(
+          Array.from({ length: totalChunks }, (_, idx) =>
+            deleteDoc(doc(db, 'central_file_blobs', file.id, 'chunks', String(idx))).catch(() => {})
+          )
+        );
+      }
+      await deleteDoc(doc(db, 'central_file_blobs', file.id)).catch(() => {});
+    }
+  } catch {
+    // Legacy file may not have a blob doc
+  }
+
+  // 2. Delete central_files metadata document
+  await deleteDoc(doc(db, 'central_files', file.id));
+
+  // 3. Unlink broken references on registrations or delegates if they pointed to this deleted file
+  const candidateUrls = new Set(
+    [file.url, file.driveUrl, `/api/central-drive/files/${file.id}`].filter(
+      (u): u is string => Boolean(u && u.trim())
     )
   );
 
-  const base64Str = chunkSnaps
-    .map((s) => (s.exists() ? String((s.data() as { dataBase64: string }).dataBase64) : ''))
-    .join('');
-  if (!base64Str) {
-    throw new Error('Data biner berkas tidak lengkap.');
+  if (options?.delegates && file.category === 'foto_peserta') {
+    const matchedDelegates = options.delegates.filter(
+      (d) => d.photoUrl && candidateUrls.has(d.photoUrl)
+    );
+    await Promise.all(
+      matchedDelegates.map((del) =>
+        updateDoc(doc(db, 'delegates', del.id), {
+          photoUrl: '',
+          updatedAt: serverTimestamp(),
+        }).catch(() => {})
+      )
+    );
   }
 
-  const binary = atob(base64Str);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
+  if (options?.registrations) {
+    if (file.category === 'surat_mandat') {
+      const matchedRegs = options.registrations.filter(
+        (r) => r.mandatDocUrl && candidateUrls.has(r.mandatDocUrl)
+      );
+      await Promise.all(
+        matchedRegs.map((reg) =>
+          updateDoc(doc(db, 'registrations', reg.id), {
+            mandatDocUrl: '',
+            mandatFileName: '',
+            updatedAt: serverTimestamp(),
+          }).catch(() => {})
+        )
+      );
+    } else if (file.category === 'surat_pengesahan') {
+      const matchedRegs = options.registrations.filter(
+        (r) => r.rekomendasiDocUrl && candidateUrls.has(r.rekomendasiDocUrl)
+      );
+      await Promise.all(
+        matchedRegs.map((reg) =>
+          updateDoc(doc(db, 'registrations', reg.id), {
+            rekomendasiDocUrl: '',
+            rekomendasiFileName: '',
+            updatedAt: serverTimestamp(),
+          }).catch(() => {})
+        )
+      );
+    }
   }
-  return new Blob([bytes], { type: meta.mimeType });
 }

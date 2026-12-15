@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import dotenv from 'dotenv';
-import { fetchCentralFileBlobFromFirestore } from './api/_lib/centralDriveServer';
 
 dotenv.config();
 
@@ -293,6 +292,62 @@ async function uploadToCentralAppsScript(params: {
     console.warn('Pengiriman ke Google Apps Script Drive Pusat gagal, beralih ke penyimpanan server pusat:', err);
     return null;
   }
+}
+
+async function fetchCentralFileBlobFromFirestore(
+  cfg: FirebaseAppletConfig,
+  fileId: string
+): Promise<{ fileName: string; mimeType: string; buffer: Buffer } | null> {
+  if (!isValidSafeId(fileId)) return null;
+  const dbId = cfg.firestoreDatabaseId || 'ai-studio-31a0cab1-9032-493a-b087-ffd95919d53b';
+  const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    cfg.projectId
+  )}/databases/${encodeURIComponent(dbId)}/documents/central_file_blobs/${encodeURIComponent(fileId)}`;
+
+  const metaRes = await fetch(baseUrl);
+  if (!metaRes.ok) return null;
+
+  const metaDoc = (await metaRes.json()) as {
+    fields?: {
+      fileName?: { stringValue?: string };
+      mimeType?: { stringValue?: string };
+      totalChunks?: { integerValue?: string; doubleValue?: number };
+    };
+  };
+  const fields = metaDoc.fields;
+  if (!fields?.mimeType?.stringValue || !ALLOWED_MIME_TYPES[fields.mimeType.stringValue]) {
+    return null;
+  }
+
+  const totalChunks = Number(
+    fields.totalChunks?.integerValue ?? fields.totalChunks?.doubleValue ?? 0
+  );
+  if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 20) {
+    return null;
+  }
+
+  const chunkIndexes = Array.from({ length: totalChunks }, (_, idx) => idx);
+  const chunkStrings = await Promise.all(
+    chunkIndexes.map(async (idx) => {
+      const chunkRes = await fetch(`${baseUrl}/chunks/${idx}`);
+      if (!chunkRes.ok) return null;
+      const chunkDoc = (await chunkRes.json()) as {
+        fields?: { dataBase64?: { stringValue?: string } };
+      };
+      return chunkDoc.fields?.dataBase64?.stringValue || null;
+    })
+  );
+
+  if (chunkStrings.some((c) => !c)) return null;
+  const fullBase64 = chunkStrings.join('');
+  const buffer = Buffer.from(fullBase64, 'base64');
+  if (buffer.length === 0) return null;
+
+  return {
+    fileName: fields.fileName?.stringValue || `berkas_${fileId}`,
+    mimeType: fields.mimeType.stringValue,
+    buffer,
+  };
 }
 
 async function startServer() {

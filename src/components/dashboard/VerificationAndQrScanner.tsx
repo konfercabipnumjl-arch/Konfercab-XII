@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   ExternalLink,
+  Eye,
   FileSpreadsheet,
   QrCode,
   ScanLine,
@@ -30,12 +31,15 @@ import {
   writeAuditLog,
 } from '../../lib/firebase';
 import { exportAttendanceToExcel } from '../../lib/exportUtils';
+import { extractDriveFileId, resolveFileIdFromUrl } from '../../lib/centralDrive';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../Toast';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { DocumentPreviewModal, PreviewDocumentItem } from './DocumentPreviewModal';
 import {
   AgendaItem,
   AttendanceRecord,
+  CentralFile,
   Delegate,
   Registration,
 } from '../../types';
@@ -46,6 +50,7 @@ interface VerificationAndQrScannerProps {
   registrations: Registration[];
   agendas: AgendaItem[];
   attendance: AttendanceRecord[];
+  centralFiles?: CentralFile[];
   onReload: () => Promise<void>;
 }
 
@@ -55,6 +60,7 @@ export const VerificationAndQrScanner: React.FC<VerificationAndQrScannerProps> =
   registrations,
   agendas,
   attendance,
+  centralFiles = [],
   onReload,
 }) => {
   const { profile, activeViewRole } = useAuth();
@@ -63,11 +69,40 @@ export const VerificationAndQrScanner: React.FC<VerificationAndQrScannerProps> =
 
   // Verification State
   const [selectedDelegate, setSelectedDelegate] = useState<Delegate | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<PreviewDocumentItem | null>(null);
   const [checkMandat, setCheckMandat] = useState(true);
   const [checkRekom, setCheckRekom] = useState(true);
   const [checkBiodata, setCheckBiodata] = useState(true);
   const [verifyNote, setVerifyNote] = useState('');
   const [processingVerify, setProcessingVerify] = useState(false);
+
+  const openDocumentPreview = (params: {
+    title: string;
+    subtitle: string;
+    url: string;
+    fileName?: string;
+  }) => {
+    const directFileId = resolveFileIdFromUrl(params.url);
+    const directDriveId = extractDriveFileId(params.url);
+    const matchedCentral = centralFiles.find(
+      (cf) =>
+        cf.url === params.url ||
+        cf.driveUrl === params.url ||
+        (directFileId && cf.id === directFileId) ||
+        (directDriveId && cf.driveFileId === directDriveId)
+    );
+
+    setPreviewDoc({
+      title: params.title,
+      subtitle: params.subtitle,
+      url: params.url,
+      fileId: matchedCentral?.id || directFileId || undefined,
+      driveUrl: matchedCentral?.driveUrl || undefined,
+      driveFileId: matchedCentral?.driveFileId || directDriveId || undefined,
+      mimeType: matchedCentral?.mimeType,
+      fileName: matchedCentral?.fileName || params.fileName,
+    });
+  };
 
   // QR Scanner State
   const [selectedSessionId, setSelectedSessionId] = useState(
@@ -415,30 +450,64 @@ export const VerificationAndQrScanner: React.FC<VerificationAndQrScannerProps> =
                       Ketua: {reg.ketuaPac} · Sekretaris: {reg.sekretarisPac} · Kontak:{' '}
                       {reg.contactPhone}
                     </p>
-                    <div className="flex flex-wrap gap-3 pt-1">
+                    <div className="flex flex-wrap items-center gap-2.5 pt-1.5">
                       {reg.mandatDocUrl ? (
-                        <a
-                          href={reg.mandatDocUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#087443] hover:underline"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                          Surat Mandat Resmi
-                        </a>
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openDocumentPreview({
+                                title: reg.mandatFileName || 'Surat Mandat Resmi',
+                                subtitle: reg.organizationName,
+                                url: reg.mandatDocUrl || '',
+                                fileName: reg.mandatFileName,
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#087443]/10 text-xs font-semibold text-[#064E35] hover:bg-[#087443] hover:text-white transition-colors cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            Lihat Surat Mandat
+                          </button>
+                          <a
+                            href={reg.mandatDocUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Buka di tab baru"
+                            className="p-1 rounded-lg text-[#087443] hover:bg-[#F5F8F6]"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        </div>
                       ) : (
                         <span className="text-xs text-red-600">Surat Mandat Resmi belum diunggah</span>
                       )}
                       {reg.rekomendasiDocUrl ? (
-                        <a
-                          href={reg.rekomendasiDocUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#087443] hover:underline"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                          SP / Surat Pengesahan
-                        </a>
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openDocumentPreview({
+                                title: reg.rekomendasiFileName || 'SP / Surat Pengesahan',
+                                subtitle: reg.organizationName,
+                                url: reg.rekomendasiDocUrl || '',
+                                fileName: reg.rekomendasiFileName,
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#087443]/10 text-xs font-semibold text-[#064E35] hover:bg-[#087443] hover:text-white transition-colors cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            Lihat SP / Pengesahan
+                          </button>
+                          <a
+                            href={reg.rekomendasiDocUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Buka di tab baru"
+                            className="p-1 rounded-lg text-[#087443] hover:bg-[#F5F8F6]"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        </div>
                       ) : (
                         <span className="text-xs text-red-600">SP / Surat Pengesahan belum diunggah</span>
                       )}
@@ -545,6 +614,24 @@ export const VerificationAndQrScanner: React.FC<VerificationAndQrScannerProps> =
               </div>
 
               <div className="rounded-xl bg-[#F5F8F6] p-4 space-y-2 text-xs">
+                {selectedDelegate.photoUrl && (
+                  <div className="pb-2 flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openDocumentPreview({
+                          title: `Foto Peserta - ${selectedDelegate.fullName}`,
+                          subtitle: selectedDelegate.asalPac || selectedDelegate.organizationName,
+                          url: selectedDelegate.photoUrl || '',
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-[#087443]/20 text-xs font-semibold text-[#064E35] hover:bg-[#087443] hover:text-white transition-colors cursor-pointer"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      Lihat Foto Peserta
+                    </button>
+                  </div>
+                )}
                 <p>
                   <span className="font-semibold">TTL:</span> {selectedDelegate.birthPlace},{' '}
                   {selectedDelegate.birthDate}
@@ -618,6 +705,8 @@ export const VerificationAndQrScanner: React.FC<VerificationAndQrScannerProps> =
             </div>
           </div>
         )}
+
+        <DocumentPreviewModal item={previewDoc} onClose={() => setPreviewDoc(null)} />
       </div>
     );
   }

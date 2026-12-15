@@ -16,6 +16,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   where,
@@ -57,6 +58,16 @@ const DEFAULT_SETTINGS: SystemSettings = {
   contactEmail: 'konfercab.ipnumjl@gmail.com',
   updatedByUid: 'system',
 };
+
+function toEpochMillis(ts: unknown): number {
+  if (!ts) return Date.now();
+  if (typeof ts === 'object' && ts !== null && 'toMillis' in ts) {
+    const fn = (ts as { toMillis?: () => number }).toMillis;
+    if (typeof fn === 'function') return fn.call(ts);
+  }
+  if (ts instanceof Date) return ts.getTime();
+  return 0;
+}
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({ onBackToLanding }) => {
   const { profile, authReady, activeViewRole, updateOwnProfile } = useAuth();
@@ -122,7 +133,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onBackToLanding })
         setDelegates(delsSnap.docs.map((d) => d.data() as Delegate));
         setRegistrations(regsSnap.docs.map((d) => d.data() as Registration));
         setAttendance(attSnap.docs.map((d) => d.data() as AttendanceRecord));
-        setCentralFiles(centralSnap.docs.map((d) => d.data() as CentralFile));
+        setCentralFiles(
+          centralSnap.docs
+            .map((d) => d.data() as CentralFile)
+            .sort((a, b) => toEpochMillis(b.createdAt) - toEpochMillis(a.createdAt))
+        );
 
         if (profile.role === 'super_admin') {
           const logSnap = await getDocs(
@@ -169,6 +184,52 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onBackToLanding })
   useEffect(() => {
     void loadDashboardData();
   }, [loadDashboardData]);
+
+  // Real-time document, registration, & delegate updates for Panitia & Admin
+  useEffect(() => {
+    if (!authReady || !profile) return;
+    const actualIsStaff = profile.role === 'super_admin' || profile.role === 'panitia';
+    if (!actualIsStaff) return;
+
+    const unsubCentral = onSnapshot(
+      query(collection(db, 'central_files'), limit(200)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => d.data() as CentralFile)
+          .sort((a, b) => toEpochMillis(b.createdAt) - toEpochMillis(a.createdAt));
+        setCentralFiles(list);
+      },
+      (err) => {
+        console.warn('Pembaruan real-time central_files tertunda:', err);
+      }
+    );
+
+    const unsubRegs = onSnapshot(
+      query(collection(db, 'registrations'), limit(100)),
+      (snap) => {
+        setRegistrations(snap.docs.map((d) => d.data() as Registration));
+      },
+      (err) => {
+        console.warn('Pembaruan real-time registrations tertunda:', err);
+      }
+    );
+
+    const unsubDels = onSnapshot(
+      query(collection(db, 'delegates'), limit(200)),
+      (snap) => {
+        setDelegates(snap.docs.map((d) => d.data() as Delegate));
+      },
+      (err) => {
+        console.warn('Pembaruan real-time delegates tertunda:', err);
+      }
+    );
+
+    return () => {
+      unsubCentral();
+      unsubRegs();
+      unsubDels();
+    };
+  }, [authReady, profile]);
 
   const renderContent = () => {
     if (loadingData) {
@@ -234,6 +295,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onBackToLanding })
           registrations={registrations}
           agendas={agendas}
           attendance={attendance}
+          centralFiles={centralFiles}
           onReload={loadDashboardData}
         />
       );
