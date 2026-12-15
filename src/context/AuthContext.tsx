@@ -1,10 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   User,
+  browserSessionPersistence,
   createUserWithEmailAndPassword,
+  inMemoryPersistence,
   onAuthStateChanged,
   sendEmailVerification,
   sendPasswordResetEmail,
+  setPersistence,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -73,6 +76,82 @@ function sanitizeRoleForSelfSignup(role: UserRole, email: string | null): UserRo
 
 function sanitizeIdPart(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'user';
+}
+
+function isStorageTimeoutAuthError(err: unknown): boolean {
+  const code = (err as { code?: string })?.code;
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return (
+    code === 'auth/internal-error' ||
+    msg.includes('DB_TIMEOUT') ||
+    msg.includes('auth/internal-error')
+  );
+}
+
+async function withAuthStorageFallback<T>(op: () => Promise<T>): Promise<T> {
+  try {
+    return await op();
+  } catch (err) {
+    if (!isStorageTimeoutAuthError(err)) {
+      throw err;
+    }
+    try {
+      await setPersistence(auth, browserSessionPersistence);
+    } catch {
+      await setPersistence(auth, inMemoryPersistence).catch(() => {});
+    }
+    return op();
+  }
+}
+
+function mapFriendlyAuthError(err: unknown): Error {
+  const code = (err as { code?: string })?.code;
+  if (code === 'auth/operation-not-allowed') {
+    return new Error(
+      'Penyedia login ini belum diaktifkan di Firebase Console > Authentication > Sign-in method.'
+    );
+  }
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found'
+  ) {
+    return new Error('Email atau kata sandi tidak cocok. Periksa kembali kredensial Anda.');
+  }
+  if (code === 'auth/invalid-email') {
+    return new Error('Format alamat email tidak valid.');
+  }
+  if (code === 'auth/email-already-in-use') {
+    return new Error(
+      'Alamat email ini sudah terdaftar. Silakan pindah ke menu Masuk menggunakan kata sandi Anda.'
+    );
+  }
+  if (code === 'auth/weak-password') {
+    return new Error('Kata sandi terlalu lemah. Gunakan minimal 6 karakter.');
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return new Error(
+      'Domain situs ini belum terdaftar di Firebase Console > Authentication > Settings > Authorized domains.'
+    );
+  }
+  if (code === 'auth/popup-blocked') {
+    return new Error('Popup login Google diblokir oleh browser. Izinkan popup lalu coba lagi.');
+  }
+  if (code === 'auth/popup-closed-by-user') {
+    return new Error('Jendela login Google ditutup sebelum proses selesai.');
+  }
+  if (code === 'auth/network-request-failed') {
+    return new Error('Koneksi jaringan ke server autentikasi terganggu. Periksa internet Anda.');
+  }
+  if (code === 'auth/too-many-requests') {
+    return new Error('Terlalu banyak percobaan. Tunggu beberapa saat lalu coba lagi.');
+  }
+  if (isStorageTimeoutAuthError(err)) {
+    return new Error(
+      'Penyimpanan sesi browser mengalami timeout. Muat ulang halaman atau nonaktifkan mode blokir penyimpanan lalu coba lagi.'
+    );
+  }
+  return err instanceof Error ? err : new Error('Gagal memproses autentikasi.');
 }
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -218,7 +297,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     async (intent?: AuthFormIntent): Promise<UserProfile> => {
       setLoadingAction(true);
       try {
-        const res = await signInWithPopup(auth, googleProvider);
+        const res = await withAuthStorageFallback(() => signInWithPopup(auth, googleProvider));
         const userProfile = await fetchOrCreateProfile(res.user, intent);
         await writeAuditLog({
           actorUid: res.user.uid,
@@ -231,6 +310,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           details: `Masuk ke SIK Konfercab XII melalui Google SSO.`,
         });
         return userProfile;
+      } catch (err: unknown) {
+        throw mapFriendlyAuthError(err);
       } finally {
         setLoadingAction(false);
       }
@@ -249,7 +330,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (!trimmed.includes('@')) {
           throw new Error('Silakan masukkan alamat Email terdaftar pada kolom Username / Email.');
         }
-        const cred = await signInWithEmailAndPassword(auth, trimmed, password);
+        const cred = await withAuthStorageFallback(() =>
+          signInWithEmailAndPassword(auth, trimmed, password)
+        );
         if (!cred.user.emailVerified) {
           return 'needs_verification';
         }
@@ -258,16 +341,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         clearStoredPendingIntent(cred.user.uid);
         return 'verified';
       } catch (err: unknown) {
-        const code = (err as { code?: string })?.code;
-        if (code === 'auth/operation-not-allowed') {
-          throw new Error(
-            'Penyedia login Email/Password belum diaktifkan di Firebase Console. Buka Firebase Console > Authentication > Sign-in method lalu aktifkan Email/Password.'
-          );
-        }
-        if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-          throw new Error('Email atau kata sandi tidak cocok. Periksa kembali kredensial Anda.');
-        }
-        throw err;
+        throw mapFriendlyAuthError(err);
       } finally {
         setLoadingAction(false);
       }
@@ -288,7 +362,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }): Promise<'needs_verification'> => {
       setLoadingAction(true);
       try {
-        const cred = await createUserWithEmailAndPassword(auth, params.email.trim(), params.password);
+        const cred = await withAuthStorageFallback(() =>
+          createUserWithEmailAndPassword(auth, params.email.trim(), params.password)
+        );
         await updateProfile(cred.user, { displayName: params.displayName.trim() });
 
         try {
@@ -309,21 +385,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await sendEmailVerification(cred.user);
         return 'needs_verification';
       } catch (err: unknown) {
-        const code = (err as { code?: string })?.code;
-        if (code === 'auth/operation-not-allowed') {
-          throw new Error(
-            'Pendaftaran Email/Password belum diaktifkan di Firebase Console. Aktifkan metode Email/Password pada menu Authentication > Sign-in method di Firebase Console.'
-          );
-        }
-        if (code === 'auth/email-already-in-use') {
-          throw new Error(
-            'Alamat email ini sudah terdaftar. Silakan pindah ke menu Masuk menggunakan kata sandi Anda.'
-          );
-        }
-        if (code === 'auth/weak-password') {
-          throw new Error('Kata sandi terlalu lemah. Gunakan minimal 6 karakter.');
-        }
-        throw err;
+        throw mapFriendlyAuthError(err);
       } finally {
         setLoadingAction(false);
       }
